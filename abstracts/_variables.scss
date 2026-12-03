@@ -1,0 +1,47 @@
+
+/**
+ * La map des tailles de breakpoints par défaut.
+ * Elle est basé sur la nommenclature de Bootstrap avec quelques tailles supplémentaires.
+ */
+///
+/// The default smart breakpoints map.
+///
+$smart-breakpoints: (
+  // Tailles à la Bootstrap
+  xxxs: 360px,
+  xxs: 450px,
+  xs: 560px,
+  sm: 768px,
+  md: 980px,
+  lg: 1280px,
+  xl: 1440px,
+  xxl: 1680px,
+
+  // Taille où la barre d'admin de WordPress change de taille
+  menuwordpressmobile: 783px,
+
+  // Taille associé au moment où le site faire disparaître son menu principale pour afficher le menu mobile
+  hidemenu: 980px,
+) !default;
+
+/**
+ * Les valeurs qui seront utilisées pour facilité la construction et la maintenabilité d'une structure de style en SASS
+ */
+$smart-variables: (
+  // Hauteur de la bar d'admin de WordPress
+  admin-bar-h: (
+    base: 46px,
+    menuwordpressmobile: 32px,
+  ),
+) !default;
+
+
+///
+/// Contain all that is displayed when render-smart-breakpoints is called.
+/// @access private;
+///
+$smart-breakpoints-render-map: ();
+
+
+/// @access private;
+$minmax-link-keyword: "-to-max-";

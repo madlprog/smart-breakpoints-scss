@@ -1,0 +1,951 @@
+////
+/// @group 2. Private Helpers
+/// @author Marc-André De Launière
+/// @access private
+////
+
+@use "sass:math";
+@use "sass:meta";
+@use "sass:map";
+@use "sass:list";
+@use "sass:string";
+
+
+///
+/// This mixin output all the media queries resulting from smart-prop and smart-prop-limits calls.
+/// It must be called once at the complete end of a stylesheet.
+/// The file "smart-breakpoints/smart-breakpoints-render" is used only for that purpose.
+///
+@mixin render-smart-breakpoints {
+  $smart-breakpoints-render-map: smart-map-sort-by-keys-value($smart-breakpoints-render-map);
+
+  @each $breakpoint-name, $properties-by-selector in $smart-breakpoints-render-map {
+    
+    @if is-smart-breakpoint-minmax($breakpoint-name) {
+      
+      $breakpoint-minmax-names: get-smart-breakpoint-minmax-names($breakpoint-name);
+
+      @if is-smart-breakpoint-base(map.get($breakpoint-minmax-names, 'min')) {
+        
+        @include __MAX(map.get($breakpoint-minmax-names, 'max')) {
+          @include render-smart-properties( $properties-by-selector );
+        }
+        
+      } @else {
+        
+        @include __MINMAX(map.get($breakpoint-minmax-names, 'min'), map.get($breakpoint-minmax-names, 'max')) {
+          @include render-smart-properties($properties-by-selector);
+        }
+      }
+        
+        
+    } @else if not is-smart-breakpoint-base($breakpoint-name) {
+        
+      @include __MIN( $breakpoint-name) {
+        @include render-smart-properties($properties-by-selector);
+      }
+        
+    } @else {
+      @warn 'This list seems to have a problem. #{$properties-by-selector}' --trace;
+    }
+  }
+}
+
+
+///
+@mixin render-smart-properties($properties-by-selector) {
+  
+  @each $selector, $valuesByProperties in $properties-by-selector {
+  
+    #{$selector} {
+      
+      @each $property, $value in $valuesByProperties {
+        
+        #{$property}: $value;
+      }
+    }
+  }
+}
+
+
+///
+@mixin add-to-smart-breakpoints-render-map($breakpoint-name, $map-to-merge) {
+  $smart-breakpoints-render-map: recursive-map-merge($smart-breakpoints-render-map, $breakpoint-name, $map-to-merge) !global;
+}
+
+
+///
+/// Make string out of a smart-params list that may contain smart-variables, numbers or simple strings.
+/// This function control whether the params will be concatenated with or without space.
+/// A space is added between parameters only when they are one of the following: Smart-variable, number or list.
+/// A space has to be manually added between strings and any other type of parameter.
+///
+/// @param {List} $smart-params-list
+/// @param {String} $breakpoint-max-to-get-smart-variable
+///
+/// @return {String} A concatenation of all the params.
+///
+@function implode-smart-params-list($smart-params-list, $breakpoint-max-to-get-smart-variable: 'base') {
+  $result: '';
+  $last-param-was-needing-space: false;
+  @each $param in $smart-params-list {
+    $spacing: '';
+
+    @if is-param-needing-space-before-concatening($param) {
+      @if $last-param-was-needing-space {
+        $spacing: ' ';
+      }
+      
+      $last-param-was-needing-space: true;
+      
+    } @else {
+      $last-param-was-needing-space: false;
+    }
+    
+    $result: #{$result}#{$spacing}#{get-smart-param-value($param, $breakpoint-max-to-get-smart-variable)};
+  }
+  
+  @return $result;
+}
+
+
+///
+/// @param {String} $smart-variable-name
+///
+/// @return {Map|Null} A map ressembling this: (sm: 10px, lg: 20px). 
+///
+@function get-smart-variable-values-map($smart-variable-name) {
+  
+  @if is-smart-variable($smart-variable-name) {
+    @return map.get($smart-variables, $smart-variable-name);
+  }
+  
+  @warn '#{$smart-variable-name} is not a valid smart variable.' --trace;
+  
+  @return null;
+}
+
+
+///
+/// Transform an parameter of any type that needs to be converted into a CSS ready value.
+///
+/// @param {*} $param - The parameter that need to be converted.
+/// @param {String} $breakpoint-max-to-get-smart-variable ['base'] - Tell from which breakpoint to get a smart-variable value.
+///
+/// @return {Number|String|Boolean}
+///
+@function get-smart-param-value($param, $breakpoint-max-to-get-smart-variable: 'base') {
+  
+  // If it's a number, it is returned.
+  @if is-number($param) {
+    @return $param;
+  }
+  
+  // If it's a list, the value continue with a recursive calculation.
+  @if is-list($param) {
+    @return resolve-calc-list($param, $breakpoint-max-to-get-smart-variable);
+  } 
+
+  // Strings may be smart-variable or simple string.
+  @if is-string($param) {
+    
+    @if is-smart-variable($param) {
+      @return get-smart-variable($param, $breakpoint-max-to-get-smart-variable);
+    }
+    
+    // It's a simple string.
+    @return $param;
+  }
+  
+  @warn 'The smart parameter `#{$param}` has not been able to process' --trace;
+  
+  @return false;
+}
+
+///
+/// Same as `get-smart-param-value`, but throws an error if the parameter is not the needed type.
+///
+/// @param {*} $param - The parameter that need to be converted.
+/// @param {String} $breakpoint-max-to-get-smart-variable ['base'] - Tell from which breakpoint to get a smart-variable value.
+/// @param {String} $type
+///
+/// @return {*}
+///
+@function get-smart-param-value-with-expected-type($param, $breakpoint-max-to-get-smart-variable: 'base', $type: 'number') {
+  $value: get-smart-param-value($param, $breakpoint-max-to-get-smart-variable);
+  
+  @if meta.type-of($value) != $type {
+    @error 'The smart parameter `#{$param}` needs to be of type `#{$type}` at breakpoint `#{$breakpoint-max-to-get-smart-variable}` but was of type `#{type-of($value)}` instead.';
+  }
+  
+  @return $value;
+}
+
+
+///
+/// Return a minmax value from media query with minmax structure.
+/// Be sure to use is-smart-breakpoint-minmax() before using this function.
+///
+/// @param {String} $breakpoint-minmax - A breakpoint string that looks like "sm-to-max-lg"
+///
+/// @return {Map} Map containing a min and max value.
+///
+@function get-smart-breakpoint-minmax-values($breakpoint-minmax) {
+
+  $breakpoint-minmax-names: get-smart-breakpoint-minmax-names($breakpoint-minmax);
+  $breakpoint-minmax-values: ();
+
+  @each $type, $breakpoint-name in $breakpoint-minmax-names {
+
+    $breakpoint-value: get-smart-breakpoint($breakpoint-name);
+    
+    // If the value returned is 0, it maybe means that the breakpoint-minmax string was written like "700px-to-max-lg" or "base-to-max-lg"
+    // If it's "base", we let it be...
+    @if $breakpoint-value == 0 and not is-smart-breakpoint-base($breakpoint-name) {
+      // ... Otherwise, we need to convert the $name that is actually a string to a number.
+      $breakpoint-value: to-number($breakpoint-name);
+    }
+    
+    $breakpoint-minmax-values: map.merge($breakpoint-minmax-values, ($type: $breakpoint-value) );
+  }
+  
+  @return $breakpoint-minmax-values;
+}
+
+
+///
+/// Return a minmax value from media query with minmax structure.
+/// Be sure to use is-smart-breakpoint-minmax() before using this function.
+///
+/// @param {String} $breakpoint-minmax - A media query string that look like "sm-to-max-lg"
+///
+/// @return {Map} Map containing a min and max value.
+///
+@function get-smart-breakpoint-minmax-names($breakpoint-minmax) {
+  
+  $keyword-index: string.index($breakpoint-minmax, $minmax-link-keyword);
+  
+  $breakpoint-min: string.slice($breakpoint-minmax, 0, $keyword-index - 1);
+  $breakpoint-max: string.slice($breakpoint-minmax, ($keyword-index + string.length($minmax-link-keyword)));
+  
+  @return (
+    'min': $breakpoint-min,
+    'max': $breakpoint-max,
+  );
+}
+
+
+///
+/// Pass through all the given parameters inside $params-list to find smart-variables and create a common map of used breakpoints. It checks recursively through lists.
+///
+/// @param {List} $params-list - A list of smart parameters. Ex.: ('calc(100% -', a-smart-variable, ')')
+/// @param {Boolean} $return-dirty-breakpoints-list [false] - If true, a list breakpoints aliases and nulls is returned. Only usefull when used recursively inside create-common-smart-breakpoints-map().
+///
+/// @return {Map|List} A map that may ressemble this: (base: 0, sm: 768px, md: 980px). If $return-list-for-recursive-use was true, the return will be a list of breakpoint aliases and null values. That list is not usefull outside of the recursive use inside create-common-smart-breakpoints-map() itself.
+///
+@function create-common-smart-breakpoints-map($params-list, $return-dirty-breakpoints-list: false ) {
+
+  $breakpoints-list: ();
+  @each $param in $params-list {
+      
+    $breakpoints-list-to-join: null;
+
+    // $param may be a list containing other smart-variables and breakpoints to extract. If so, we recursively use create-common-smart-breakpoints-map() to find them.
+    @if is-list($param) {
+      $breakpoints-list-to-join: create-common-smart-breakpoints-map($param, true);
+    } @else if is-smart-variable($param) {
+      $breakpoints-list-to-join: to-list(get-smart-variable-values-map($param), 'keys');
+    }
+
+    $breakpoints-list: list.join($breakpoints-list, $breakpoints-list-to-join);
+      
+  }
+
+  
+  @if $return-dirty-breakpoints-list {
+    @return $breakpoints-list;
+  }
+
+  
+  // Merge all found breakpoints into a map like this: (base: 0, sm: 768px, md: 980px)
+  $common-breakpoints-map: (base: 0);
+  @each $breakpoint-name in $breakpoints-list {
+    @if( not map.has-key($common-breakpoints-map, $breakpoint-name) and map.has-key($smart-breakpoints, $breakpoint-name) ) {
+      $common-breakpoints-map: map.merge($common-breakpoints-map, ($breakpoint-name: map.get($smart-breakpoints, $breakpoint-name)));
+    }
+  }
+  
+  @return $common-breakpoints-map;
+}
+
+
+///
+/// Merge a value inside a nested map.
+/// The value will either add itself to an existing map or create a new one.
+///
+/// @example scss - Merging value that could be used inside the mixin smart-prop
+///
+/// $map: (
+///  'sm': (
+///     '.some-selector': (
+///       'margin': 10px,
+///     ),
+///   ),
+/// );
+///
+/// $map: recursive-map-merge($map, 'sm', ('.some-selector': ('padding': 5px)));
+/// 
+/// // New map value is:
+/// // $map: (
+/// //  'sm': (
+/// //     '.some-selector': (
+/// //       'margin': 10px,
+/// //       'padding': 5px,
+/// //     ),
+/// //   ),
+/// // );
+///
+///
+/// @param {Map} $parent-map
+/// @param {String|Number} $key-to-find
+/// @param {*} $value-to-merge
+///
+/// @return {Map}
+///
+@function recursive-map-merge($parent-map, $key-to-find, $value-to-merge) {
+    
+  @if map.has-key($parent-map, $key-to-find) {
+    $existing-value: map.get($parent-map, $key-to-find);
+    $final-value-to-merge: $value-to-merge;
+    
+    @if(is-map($existing-value)) {
+      @each $key, $value in $value-to-merge {
+        $final-value-to-merge: recursive-map-merge($existing-value, $key, $value);
+      }
+    }
+    @return map.merge($parent-map, ($key-to-find: $final-value-to-merge));
+  }
+  
+  @return map.merge($parent-map, ($key-to-find: $value-to-merge));
+}
+
+
+///
+/// Resolve equation from 2 number and a string that represents a math symbol.
+/// Less efficient than a basic SASS calculation, so it should not be used for any other means than to resolve equation from a smart-prop calculation list.
+///
+/// @param {Number} $x
+/// @param {String} $symbol - A math symbol that can be "*", "/", "+", "-" or "%".
+/// @param {Number} $x
+///
+/// @return {Number} Result of equation.
+///
+@function resolve-equation($x, $symbol, $y) {
+  
+  $result: 0;
+  
+  @if '*' == $symbol {
+    $result: $x * strip-unit($y);
+    
+  } @else if '/' == $symbol {
+    $result: math.div($x, strip-unit($y));
+      
+  } @else if '+' == $symbol {
+    $result: $x + $y;
+      
+  } @else if '-' == $symbol {
+    $result: $x - $y;
+      
+  } @else if '%' == $symbol {
+    $result: $x % strip-unit($y);
+    
+  }
+  
+  // Give unit type back if needed
+  @if '' == math.unit($result) and '' != math.unit($y) {
+    $result: $result - ($y - $y);
+  }
+  
+  @return $result;
+}
+
+
+///
+/// Resolve a list of calcul in a recursive manner if needed.
+///
+/// @param {List} $calc-list - List that contain a least one set of calcul (value, calcul symbol, value). The values may be other list containing other calcul sets.
+/// @param {String} $breakpoint-max-to-get-smart-variable ['base'] - Tell from which breakpoint to get a smart-variable value.
+///
+/// @return {Number} The calculation result.
+///
+@function resolve-calc-list($calc-list, $breakpoint-max-to-get-smart-variable: 'base') {
+  
+  $result: get-smart-param-value-with-expected-type(list.nth($calc-list, 1), $breakpoint-max-to-get-smart-variable, 'number');
+  $calc-list-length: list.length($calc-list);
+  
+  // The loop starts at 2 because we already have the first value stored in $result.
+  $i: 2;
+  
+  // We need at least a third element in the $calc-list to continue into the calculation.  
+  @while $i <= $calc-list-length {
+    
+    // This step require a math symbol to calculat the $result against the next value...
+    @if is-calc-symbol(list.nth($calc-list, $i)) {
+      
+      // ... and it also needs to have a next value to calculate with.
+      @if $calc-list-length >= $i + 1 {
+        $symbol: list.nth($calc-list, $i);
+        $value: get-smart-param-value-with-expected-type(list.nth($calc-list, $i + 1), $breakpoint-max-to-get-smart-variable, 'number');
+        $result: resolve-equation($result, $symbol, $value);
+      }
+      
+      $i: $i + 1;
+    }
+    
+    $i: $i + 1;
+  }
+  
+  @return $result;
+}
+
+
+///
+/// Remove smart-breakpoints from a map according to the given limit(s).
+///
+/// @param {Map} $smart-breakpoint-map - Breakpoint aliases and their value
+/// @param {Map} $limits - Limit that can be "min", "max" or both.
+///
+@function remove-sizes-by-limits($smart-breakpoint-map, $limits) {
+  
+  @if not is-map($limits) {
+    @error 'mixin "smart-prop-limit" second parameter should be a map. Ex.: (min: sm, max: xxl)' --trace;
+  }
+  
+  $revised-smart-breakpoint-map: ();
+
+  
+  // Defining a negative min value wich should be smaller than any real breakpoint.
+  $min-name: 'none';
+  $min-value: -1;
+  @if(map.has-key($limits, 'min')) {
+    $min-name: map.get($limits, 'min');
+    @if(is-string($min-name)) {
+      $min-value: get-smart-breakpoint($min-name);
+    } @else {
+      $min-value: $min-name;
+    }
+  }
+  
+  // Defining an unrealistic max value wich should be bigger than any real breakpoint.
+  $max-name: 'none';
+  $max-value: 99999999;
+  @if(map.has-key($limits, 'max')) {
+    $max-name: map.get($limits, 'max');
+    @if(is-string($max-name)) {
+      $max-value: get-smart-breakpoint($max-name);
+    } @else {
+      $max-value: $max-name;
+    }
+  }
+  
+  
+  // Add breakpoints that are between the min and max limits to the revised map.
+  @each $breakpoint-name, $breakpoint-value in $smart-breakpoint-map {
+    @if( $min-value < $breakpoint-value and $max-value > $breakpoint-value ) {
+      $revised-smart-breakpoint-map: map.merge( $revised-smart-breakpoint-map, ($breakpoint-name: $breakpoint-value) );
+    }
+  }
+  
+  
+  // Add a new breakpoint taken from the min limit to the revised map.
+  @if(map.has-key($limits, 'min')) {
+    $revised-smart-breakpoint-map: map.merge($revised-smart-breakpoint-map, ($min-name: $min-value));
+  }
+  // Add a new breakpoint taken from the max limit to the revised map.
+  @if(map.has-key($limits, 'max')) {
+    $revised-smart-breakpoint-map: map.merge($revised-smart-breakpoint-map, ($max-name: $max-value));
+  }
+
+
+  @return $revised-smart-breakpoint-map;
+}
+
+
+///
+/// Prepare a given size top be executed inside the mixin __MAX() or __MINMAX().
+/// The given size will get decreased by 0.02 to not overlap a media query using min-width and a another one using max-width.
+/// It's important to notice that the value decrease only if it's a breakpoint alias.
+/// Otherwise, it stays te same whole number.
+/// The logic is that if you use a whole number instead of an alias, you probably really want the change to happen exactly at the specified screen width.
+/// 
+/// @param {Number|String} $size - A size in pixel or a media query string that could look like "sm".
+/// 
+/// @return {Number} 
+///
+@function prepare-breakpoint-for-max($size) {
+  
+  $value: map.get($smart-breakpoints, $size);
+  @if not $value { 
+    $value: to-number($size);
+  } @else {
+    // Listening to some of Bootstrap wisdom by using -0.02 instead of -0.01
+    $value: $value - 0.02;
+  }
+  
+  @return $value;
+}
+
+
+///
+/// Prepare a given size top be executed inside the mixin __MIN() or __MINMAX().
+/// 
+/// @param {Number|String} $size - A size in pixel or a media query string that could look like "sm".
+/// 
+/// @return {Number}
+///
+@function prepare-breakpoint-for-min($size) {
+
+  $value: map.get($smart-breakpoints, $size);
+  @if not $value {
+    $value: to-number($size);
+  }
+  
+  @return $value;
+}
+
+
+///
+/// Separate the list into min, max and minmax, then sort it in ascending order.
+///
+/// @param {List} $smart-breakpoint-list
+///
+/// @return {List} Sorted list. Order: ASC. Priority: "min" -> "max" -> "minmax"
+///
+@function smart-list-separate-and-sort($smart-breakpoint-list) {
+    
+  $sorted-list: ();
+  
+  // Liste réservée aux max et minmax qui doivent être placé après les min puisqu'ils sont plus spécifique dans la majorité des cas.
+  $max-list: ();
+  $minmax-list: ();
+  
+
+  @each $breakpoint in $smart-breakpoint-list {
+    
+    
+    // Retirer ce media-query de la liste de base si c'est un minmax et l'ajouter la la liste à plus grand spécificité.
+    @if is-smart-breakpoint-minmax($breakpoint) {
+        
+      // Vérifier si base est la valeur de min.
+      @if is-smart-breakpoint-base(map.get(get-smart-breakpoint-minmax-names($breakpoint), 'min')) {
+        $max-list: list.append($max-list, $breakpoint, 'space');
+      } @else {
+        $minmax-list: list.append($minmax-list, $breakpoint, 'space');
+      }
+      
+      // On le retire de la liste de départ.
+      $smart-breakpoint-list: list-remove($smart-breakpoint-list, list.index($smart-breakpoint-list, $breakpoint));
+    }
+  }
+  
+  $smart-breakpoint-list: smart-breakpoint-list-sort($smart-breakpoint-list);
+  $max-list: smart-breakpoint-list-sort($max-list, 'max');
+  $minmax-list: smart-breakpoint-list-sort($minmax-list);
+  
+  // Ajouter max à min
+  $sorted-list: list.join($smart-breakpoint-list, $max-list);
+  // Ajouter minmax au reste
+  $sorted-list: list.join($sorted-list, $minmax-list);
+  
+  @return $sorted-list;
+}
+
+///
+/// Sort a media queries list.
+/// It will sort all value of type "min", then all the type "minmax" by their "min" value.
+/// Order: ASC
+/// (Modification form "list-sort")
+/// 
+/// @link https://gist.github.com/Jakobud/744b98b629abe018766f6d506a2e92ae
+///
+/// @param {List} $list - A media queries list
+/// @param {String} $type - Possible value: "max" or "min"
+///
+/// @return {List}
+///
+@function smart-breakpoint-list-sort($list, $type: 'min') {
+  
+  $sorted-list: ();
+  @while list.length($list) > 0 {
+    $breakpoint: list.nth($list,1);
+    $breakpoint-value: 0;
+
+    @if is-smart-breakpoint-minmax($breakpoint) {
+      $breakpoint-value: map.get(get-smart-breakpoint-minmax-values($breakpoint), $type);
+    } @else {
+      $breakpoint-value: get-smart-breakpoint($breakpoint);
+    }
+    
+    @each $loop-breakpoint in $list {
+      $loop-breakpoint-value: 0;
+      
+      @if is-smart-breakpoint-minmax($loop-breakpoint) {
+        $loop-breakpoint-value: map.get(get-smart-breakpoint-minmax-values($loop-breakpoint), $type);
+      } @else {
+        $loop-breakpoint-value: get-smart-breakpoint($loop-breakpoint);
+      }
+      
+      @if $loop-breakpoint-value < $breakpoint-value {
+        $breakpoint: $loop-breakpoint;
+        $breakpoint-value: $loop-breakpoint-value;
+      }
+    }
+    $sorted-list: list.append($sorted-list, $breakpoint, 'space');
+    
+    $list: list-remove($list, list.index($list, $breakpoint));
+  }
+  
+  @return $sorted-list;
+}
+
+
+///
+/// Sorting a Media queries map
+/// (A variant of "map-sort")
+///
+/// @link https://gist.github.com/Jakobud/a0ac11e80a1de453cd86f0d3fc0a1410
+///
+/// @param {Map} $map
+///
+/// @return {Map} A sorted media queries map
+///
+@function smart-map-sort-by-keys-value($map) {
+  $keys: smart-list-separate-and-sort(map.keys($map));
+  
+  $sorted-map: ();
+  @each $key in $keys {
+    $sorted-map: map.merge($sorted-map, ($key: map.get($map, $key)));
+  }
+  @return $sorted-map;
+}
+
+
+///
+/// Strip the units from a number
+///
+/// @link https://stackoverflow.com/questions/12328259/how-do-you-strip-the-unit-from-any-number-in-sass
+///
+/// @param {Number} $number
+///
+/// @return {Number} A unitless number
+///
+@function strip-unit($number) {
+  @return math.div($number, ($number * 0 + 1));
+}
+
+
+///
+/// Transform a SASS map to a list
+///
+/// @link https://hugogiraudel.com/2014/04/28/casting-map-into-list/
+///
+/// @param {Map} $value
+/// @param {String} $keep ['both'] - Possible values are : "both", "keys" and "values"
+///
+/// @return {List} A list built from a SASS map
+///
+@function to-list($value, $keep: 'both') {
+  $keep: if(sass(list.index('keys' 'values', $keep)): $keep; else: 'both');
+
+  @if is-map($value) {
+    $keys: ();
+    $values: ();
+
+    @each $key, $val in $value {
+      $keys: list.append($keys, $key);
+      $values: list.append($values, $val);
+    }
+
+    @if $keep == 'keys' {
+      @return $keys;
+    } @else if $keep == 'values' {
+      @return $values;
+    } @else {
+      @return list.zip($keys, $values);
+    }
+  }
+
+  @return if(sass(meta.type-of($value) != 'list'): ($value,); else: $value);
+}
+
+
+///
+/// Remove an item from a list
+///
+/// @author Jake Wilson <jake.e.wilson@gmail.com>
+/// @link https://gist.github.com/Jakobud/ec056b52f3673cc369dc97f2c2428424
+///
+/// @param {List} $list - A SASS list
+/// @param {Number} $index - The list index to remove
+///
+/// @return {List} A SASS list
+///
+@function list-remove($list, $index) {
+  $newList: ();
+  @for $i from 1 through list.length($list) {
+    @if $i != $index {
+      $newList: list.append($newList, list.nth($list,$i), 'space');
+    }
+  }
+  @return $newList;
+}
+
+
+///
+/// Sort a SASS list
+///
+/// @author Jake Wilson <jake.e.wilson@gmail.com>
+/// @link https://gist.github.com/Jakobud/744b98b629abe018766f6d506a2e92ae
+///
+/// @param {List} $list - A SASS list
+///
+/// @return {List} A sorted SASS list
+///
+@function list-sort($list) {
+
+  $sortedlist: ();
+  @while list.length($list) > 0 {
+    $value: list.nth($list,1);
+    @each $item in $list {
+
+      @if $item < $value {
+        $value: $item;
+      }
+    }
+    $sortedlist: list.append($sortedlist, $value, 'space');
+    $list: list-remove($list, list.index($list, $value));
+  }
+
+  @return $sortedlist;
+}
+
+
+///
+/// Sort map by keys
+/// (Original function name is "map-sort")
+///
+/// @author Jake Wilson <jake.e.wilson@gmail.com>
+/// @link https://gist.github.com/Jakobud/a0ac11e80a1de453cd86f0d3fc0a1410
+///
+/// @param {Map} $map - A SASS map
+///
+/// @return {Map} A SASS map sorted by keys
+///
+@function map-sort-by-keys($map) {
+  $keys: list-sort(map.keys($map));
+
+  $sortedMap: ();
+  @each $key in $keys {
+    $sortedMap: map.merge($sortedMap, ($key: map.get($map, $key)));
+  }
+  @return $sortedMap;
+}
+
+
+///
+/// Sort map by values
+///
+/// @author Jake Wilson <jake.e.wilson@gmail.com>
+/// @link https://gist.github.com/Jakobud/a0ac11e80a1de453cd86f0d3fc0a1410
+///
+/// @param {Map} $map
+///
+/// @return {Map} A SASS map sorted by values
+///
+@function map-sort-by-values($map) {
+  // Transform map to zipped list
+  $keys: ();
+  $values: ();
+
+  @each $key, $val in $map {
+    $keys: list.append($keys, $key);
+    $values: list.append($values, $val);
+  }
+
+  $list: list.zip($keys, $values);
+
+  $sortedMap: ();
+  @while list.length($list) > 0 {
+
+    // Find smallest pair
+    $smallestPair: list.nth($list, 1);
+    @each $pair in $list {
+      $value: list.nth($pair, 2);
+      $smallestValue: list.nth($smallestPair, 2);
+      @if $value < $smallestValue {
+        $smallestPair: $pair;
+      }
+    }
+
+    // Add smallest pair to sorted map
+    $key: list.nth($smallestPair, 1);
+    $value: list.nth($smallestPair, 2);
+    $sortedMap: map.merge($sortedMap, ($key: $value));
+
+    //  from list smallest pair
+    $smallestPairIndex: list.index($list, $smallestPair);
+    $newList: ();
+    @for $i from 1 through list.length($list) {
+      @if $i != $smallestPairIndex {
+        $newList: list.append($newList, list.nth($list, $i), "space");
+      }
+    }
+    $list: $newList;
+  }
+
+  @return $sortedMap;
+}
+
+
+///
+/// Casts a string into a number
+///
+/// @author Hugo Giraudel
+/// @link https://www.sassmeister.com/gist/9fa19d254864f33d4a80
+///
+/// @param {String | Number} $value - Value to be parsed
+///
+/// @return {Number}
+///
+/// @todo Permit non-number to be given and change return to FALSE if it's the case. Will permit error handling.
+///
+@function to-number($value) {
+  @if meta.type-of($value) == 'number' {
+    @return $value;
+  } @else if meta.type-of($value) != 'string' {
+    $_: log('Value for `to-number` should be a number or a string.');
+  }
+
+  $result: 0;
+  $digits: 0;
+  $minus: string.slice($value, 1, 1) == '-';
+  $numbers: ('0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9);
+
+  @for $i from if(sass($minus): 2; else: 1) through string.length($value) {
+    $character: string.slice($value, $i, $i);
+    
+    @if not (list.index(map.keys($numbers), $character) or $character == '.') {
+      @return to-length(if(sass($minus): - $result; else: $result), string.slice($value, $i));
+    }
+    
+    @if $character == '.' {
+      $digits: 1; 
+    } @else if $digits == 0 {
+      $result: $result * 10 + map.get($numbers, $character);  
+    } @else {
+      $digits: $digits * 10;
+      $result: $result + map.get($numbers, $character) / $digits;
+    }
+  }
+  
+  @return if(sass($minus): - $result; else: $result);
+}
+
+
+///
+/// Add `$unit` to `$value`
+///
+/// @author Hugo Giraudel
+/// @link https://www.sassmeister.com/gist/9fa19d254864f33d4a80
+///
+/// @param {Number} $value - Value to add unit to
+/// @param {String} $unit - String representation of the unit
+///
+/// @return {Number} `$value` expressed in `$unit`
+///
+@function to-length($value, $unit) {
+  $units: ('px': 1px, 'cm': 1cm, 'mm': 1mm, '%': 1%, 'ch': 1ch, 'pc': 1pc, 'in': 1in, 'em': 1em, 'rem': 1rem, 'pt': 1pt, 'ex': 1ex, 'vw': 1vw, 'vh': 1vh, 'vmin': 1vmin, 'vmax': 1vmax);
+
+  @if not list.index(map.keys($units), $unit) {
+    $_: log('Invalid unit `#{$unit}`.');
+  }
+
+  @return $value * map.get($units, $unit);
+}
+
+
+///
+/// Check is the given string as the structure of a minmax media query
+///
+/// @param {String} $smart-breakpoint - A media query string that could look like "sm" or "sm-to-max-lg"
+///
+/// @return {Boolean}
+///
+@function is-smart-breakpoint-minmax($smart-breakpoint) {
+
+  @if not is-string($smart-breakpoint) {
+    @return false;
+  }
+
+  $keyword-index: string.index($smart-breakpoint, $minmax-link-keyword);
+
+  @if $keyword-index {
+    @return true;
+  }
+
+  @return false;
+}
+
+///
+/// Check if the given string is an accepted calculation symbol.
+///
+/// @param {string} $value - The value to test as a calculation symbol.
+///
+@function is-calc-symbol($value) {
+  
+  @if not is-string($value) {
+    @return false; 
+  }
+  
+  @if not list.index(('*', '-', '+', '/', '%'), $value) {
+    @return false;
+  }
+  
+  @return true;
+}
+
+///
+@function is-smart-variable($var) {
+  @return is-string($var) and map.has-key($smart-variables, $var);
+}
+
+///
+@function is-smart-breakpoint($var) {
+  @return is-string($var) and map.has-key($smart-breakpoints, $var);
+}
+
+///
+@function is-smart-breakpoint-base($smart-breakpoint) {
+  @return $smart-breakpoint == 'base';
+}
+
+///
+@function is-param-needing-space-before-concatening($var) {
+  @return is-number($var) or is-list($var) or is-smart-variable($var);
+}
+
+@function is-number($var) {
+  @return meta.type-of($var) == 'number';
+}
+
+@function is-string($var) {
+  @return meta.type-of($var) == 'string';
+}
+
+@function is-map($var) {
+  @return meta.type-of($var) == 'map';
+}
+
+@function is-list($var) {
+  @return meta.type-of($var) == 'list';
+}

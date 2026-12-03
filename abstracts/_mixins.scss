@@ -1,0 +1,186 @@
+////
+/// @group 1. Usables
+/// @author Marc-André De Launière
+/// @access public
+////
+/// 
+@use "sass:map";
+@use "sass:list";
+
+
+///
+/// Quick and visible mixin to create a @media min-width that is compatible with smart breakpoints.
+///
+/// @param {Number|String} $breakpoint - Can either be a breakpoint name or a number in pixel.
+///
+@mixin __MIN($breakpoint) {
+  $breakpoint-value: prepare-breakpoint-for-min($breakpoint);
+  
+  @media (min-width: $breakpoint-value) {
+    @content;
+  }
+}
+
+
+///
+/// Quick and visible mixin to create a @media max-width that is compatible with smart breakpoints.
+///
+/// @param {Number|String} $breakpoint - Can either be a breakpoint name that will adapt itself to not overrule a min-width or a number in pixel.
+///
+@mixin __MAX($breakpoint) {
+  $breakpoint-value: prepare-breakpoint-for-max($breakpoint);
+
+  @media (max-width: $breakpoint-value) {
+    @content;
+  }
+}
+
+
+///
+/// Quick and visible mixin to create a @media with min-width and max-width and is compatible with smart breakpoints.
+///
+/// @param {Number|String} $breakpoint-min - Can either be a breakpoint name that will adapt itself to not overrule a min-width or a number in pixel.
+/// @param {Number|String} $breakpoint-max - Can either be a breakpoint name that will adapt itself to not overrule a min-width or a number in pixel.
+///
+@mixin __MINMAX($breakpoint-min, $breakpoint-max) {
+  $breakpoint-min-value: prepare-breakpoint-for-min($breakpoint-min);
+  $breakpoint-max-value: prepare-breakpoint-for-max($breakpoint-max);
+  
+  @media (min-width: $breakpoint-min-value) and (max-width: $breakpoint-max-value) {
+    @content;
+  }
+}
+
+
+///
+/// Register values associated with breakpoints into the global $smart-breakpoints-render-map to be rendered with all the other media queries at the end of all the CSS.
+/// Exception for values associated with "base" or that have no association that are immediately outputted.
+/// All the created media queries are using "min-width".
+///
+/// @param {String} $property-name - A CSS property name
+/// @param {List} $smart-params-list - A list of parameter to evaluate and then concatenate.
+///
+/// @output Will output immediately the "base" value.
+///
+@mixin smart-prop($property-name, $smart-params-list...) {
+
+  $selector: #{&};
+  $breakpoints-map: create-common-smart-breakpoints-map($smart-params-list);
+
+  @each $breakpoint-name, $breakpoint-value in $breakpoints-map {
+    
+    $result: implode-smart-params-list($smart-params-list, $breakpoint-name);
+    
+    @if is-smart-breakpoint($breakpoint-name) {
+      @include add-to-smart-breakpoints-render-map(
+        $breakpoint-name, 
+        ($selector: ($property-name: $result))
+      );
+    } @else if is-smart-breakpoint-base($breakpoint-name) {
+      // Immediately output the result if the breakpoint is "base".
+      #{$property-name}: $result;
+    }
+  }
+}
+
+
+///
+/// Register values associated with breakpoints into the global $smart-breakpoints-render-map to be rendered with all the other media queries at the end of all the CSS.
+/// Contrary to the mixin smart-prop(), the media-queries may become "max-width", "min-width" or both.
+///
+/// @example scss - Use of smart-prop-limit
+///
+///   $smart-variables: (
+///     foo-h: (
+///       base: 10px,
+///       sm: 22px,
+///       lg: 54px,
+///     ),
+///   );
+/// 
+///   @include smart-prop-limit(padding, (min: 320px, max: md), foo-h);
+/// 
+///   // OUTPUT
+///   // (Assumed defaults for $smart-breakpoints values.)
+///
+///   @media (min-width: 320px) and (max-width: 767.98px) { 
+///     padding: 5px; // base
+///   }
+///   
+///   @media (min-width: 768px) and (max-width: 979.98px) {
+///     padding: 11px; // sm
+///   }
+///
+/// @param {String} $property-name - A CSS property name
+/// @param {Map} $limits - List of limits like (max: sm, min: lg)
+/// @param {List} $smart-params-list - A list of parameter to evaluate and then concatenate.
+///
+@mixin smart-prop-limit($property-name, $limits, $smart-params-list...) {
+    
+  $selector: #{&};
+  
+  $breakpoints-map: create-common-smart-breakpoints-map($smart-params-list);
+  $breakpoints-map: remove-sizes-by-limits($breakpoints-map, $limits);
+  $breakpoints-map: map-sort-by-values($breakpoints-map);
+  
+  $breakpoint-names-list: to-list($breakpoints-map, 'keys');
+
+  $list-index: 0;
+
+  @each $breakpoint-name, $breakpoint-value in $breakpoints-map {
+    $list-index: $list-index + 1;
+      
+    $result: implode-smart-params-list($smart-params-list, $breakpoint-name);
+
+    // If max limit has been set and there is still one last breakpoint to make a minmax...
+    @if map.has-key($limits, 'max') {
+      
+      // ... and there is still one last breakpoint to make a minmax...
+      @if $list-index < list.length($breakpoint-names-list) {
+        // ... it changes the breakpoint name to fit the minmax breakpoint alias (size-to-max-other-size).
+        $breakpoint-name: "#{$breakpoint-name}#{$minmax-link-keyword}#{nth($breakpoint-names-list, $list-index + 1)}";
+        
+        @include add-to-smart-breakpoints-render-map(
+          $breakpoint-name, 
+          ($selector: ($property-name: $result))
+        );
+      }
+      
+    } @else {
+      @include add-to-smart-breakpoints-render-map(
+        $breakpoint-name, 
+        ($selector: ($property-name: $result))
+      );
+    }
+  }
+}
+
+
+///
+/// Same mixin as "smart-prop", but instead of saving results for later, this mixin instantly output the results where it is being used. 
+/// Normally, using "smart-prop" and "smart-prop-limit" should be enough for a situations.
+/// For the eventuality that is doesn't, you can use this function to override the smart-breakpoint-render process.
+///
+/// @param {String} $property-name - A CSS property name
+/// @param {List} $smart-params-list - A list of parameter to evaluate and then concatenate.
+///
+/// @output The "base" value and all the media queries.
+///
+@mixin smart-prop-instant($property-name, $smart-params-list...) {
+
+  $breakpoints-map: create-common-smart-breakpoints-map($smart-params-list);
+  $breakpoints-map: smart-map-sort-by-keys-value($breakpoints-map);
+      
+  @each $breakpoint-name, $breakpoint-value in $breakpoints-map {
+    $result: implode-smart-params-list($smart-params-list, $breakpoint-name);
+
+    @if is-smart-breakpoint-base($breakpoint-name) {
+      @include __MIN(get-smart-breakpoint($breakpoint-name)) {
+        #{$property-name}: $result;
+      }
+    } @else if is-smart-breakpoint-base($breakpoint-name) {
+      // Output without media query if it's base.
+      #{$property-name}: $result;
+    }
+  }
+}

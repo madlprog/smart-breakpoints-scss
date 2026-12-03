@@ -1,0 +1,133 @@
+////
+/// @group 1. Usables
+/// @author Marc-André De Launière
+/// @access public
+////
+@use "sass:map";
+
+///
+/// Get the value of a key inside the $smart-variables map based on a breakpoint key or a number.
+/// Using a number will make this function get the nearest associated value from the map associated to the given name.
+/// 
+/// @author Marc-André De Launière
+///
+/// @example scss - Normal use
+///   $smart-variables: (
+///     foo-h: (
+///       base: 40px,
+///       sm: 60px, // sm == 768px
+///       md: 100px, // md == 980px
+///     );
+///   );
+///   
+///   .foo {
+///     height: get-smart-variable(foo-h);
+///
+///     @include __MIN(sm) {
+///       height: get-smart-variable(foo-h, sm);
+///     }
+///
+///     @include __MIN(1000px) {
+///       height: get-smart-variable(foo-h, 1000px);
+///     }
+///   }
+///
+/// @example css - Compiled CSS
+///   .foo {
+///     height: 40px;
+///   }
+///
+///   @media (min-width: 768px) {
+///     .foo {
+///       height: 60px;
+///     }
+///   }
+///   @media (min-width: 1000px) {
+///     .foo {
+///       height: 100px;
+///     }
+///   }
+///
+/// @param {string} $name - Key to be searched inside the $smart-variables map.
+/// @param {string|number} $breakpoint [base] - Dictate wich value will be returned.
+///
+/// @return {*|null} What is returned depends on what is set inside $smart-variables at the given breakpoint. If null is returned, it probably means that the given name is not associated with a smart variable. 
+///
+@function get-smart-variable($name, $breakpoint: 'base') {
+  
+  $this-smart-variable: get-smart-variable-values-map($name);
+  
+  @if not $this-smart-variable {
+    @return null;
+  }
+
+  // If this value is not a map, we assume that the propertie value has been directly given and we return it.
+  @if not is-map($this-smart-variable) {
+    @return $this-smart-variable;
+  }
+  
+  @if map.has-key($this-smart-variable, $breakpoint) {
+    @return map.get($this-smart-variable, $breakpoint);
+  }
+  
+  
+  // ... Else we continue searching for the wanted value.
+  // The process will compare each breakpoint value inside the smart-var-value map to the given breakpoint.
+  // This will eventually give the most suited value to the breakpoint asked.
+  $breakpoint-value: get-smart-breakpoint($breakpoint);
+  $smallest-result: 999999;
+  $final-smart-var-value: null;
+  
+  @each $this-breakpoint, $this-smart-variable-value in $this-smart-variable {
+
+    $this-breakpoint-value: get-smart-breakpoint($this-breakpoint);
+
+    $result: $breakpoint-value - $this-breakpoint-value;
+    
+    @if $result >= 0 and $smallest-result > $result {
+        $smallest-result: $result;
+        $final-smart-var-value: $this-smart-variable-value;
+    }
+
+  }
+  
+  @if not $final-smart-var-value {
+    @warn 'Function get-smart-variable has return null. You should take a look at #{$name} in $smart-variables' --trace;
+  }
+  
+
+  @return $final-smart-var-value;
+}
+
+
+///
+/// Get the value of a smart breakpoint from the $smart-breakpoints map.
+///
+/// @author Marc-André De Launière
+///
+/// @param {string|number} $name - Represent a key inside $smart-breakpoints. It could possibly be a number. In that case, it's assumed that the number is a breakpoint value in itself and it is returned without processiong. 
+///
+/// @return {number} This function may returns 0 if $name was not a valid key inside $smart-breakpoints.
+///
+@function get-smart-breakpoint($name) {
+  
+  @if map.has-key($smart-breakpoints, $name) {
+    
+    $breakpoint-value: map.get($smart-breakpoints, $name);
+    
+    @if not is-number($breakpoint-value) {
+      @error 'The value of breakpoints must be a number.' --trace;
+    }
+    
+    @return map.get($smart-breakpoints, $name);
+  }
+  
+  // If the value is in fact a number, we return directly this number.
+  @if is-number($name) {
+    @return $name;
+  }
+  
+  // If we get here, it's probably because we have encountered base wich is 0.
+  // Otherwise, 0 is a pretty versatil number for what this function does, so we return 0
+  @return 0;
+}

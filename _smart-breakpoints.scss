@@ -1,0 +1,12 @@
+////
+/// This is the core file for the Smart-breakpoints to work.
+/// You also need to import _smart-breakpoint-render.scss at the complete end of your main file.
+///
+/// @author Marc-André De Launière
+/// version 2.1.1
+////
+
+@import "abstracts/variables";
+@import "abstracts/helpers";
+@import "abstracts/functions";
+@import "abstracts/mixins";
